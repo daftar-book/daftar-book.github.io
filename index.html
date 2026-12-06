@@ -120,6 +120,7 @@ nav.tabs button{flex:1;background:none;border:0;padding:8px 2px 9px;font:inherit
   display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer}
 nav.tabs button svg.i{width:22px;height:22px}
 nav.tabs button.on{color:#0f1b2d;font-weight:800}
+nav.tabs button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .warn{background:#fff3d6;color:#8a5b00;font-size:12px;padding:9px 12px;border-radius:12px;margin:0 0 12px}
 .zline{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:7px 0;border-top:1px solid var(--line)}
 .zline:first-of-type{border-top:0}
@@ -194,6 +195,7 @@ var KEY = 'mycash.v2';
 var storageOK = true;
 var tab = 'home';
 var edit = { wallet:null, debt:null, circle:null, gold:null, saving:null, rec:null, inc:null };
+var spendSel = '';
 
 var CURRENCIES = {
   EGP:{ sym:'ج.م', name:'جنيه مصري' },
@@ -230,6 +232,7 @@ var SOURCES = {
 var TABS = [
   ['home','الرئيسية','home'],
   ['wallets','محافظي','wallet'],
+  ['spend','الصرف','bill'],
   ['debts','ليا وعليا','users'],
   ['savings','مدخراتي','bank'],
   ['zakat','الزكاة','coins']
@@ -269,7 +272,7 @@ function ic(name, extra){
 function blankBook(cur){
   return {
     cur: cur,
-    settings:{ goldPrice24:null, nisabGrams:85, deductDebts:true, priceMode:'auto' },
+    settings:{ goldPrice24:null, nisabGrams:85, deductDebts:true, priceMode:'auto', spendDays:[5,20] },
     wallets:[], debts:[], circles:[], gold:[], savings:[],
     income:[], recurring:[]
   };
@@ -674,6 +677,7 @@ function render(){
   var v = $('view');
   if(tab === 'home') v.innerHTML = viewHome();
   else if(tab === 'wallets') v.innerHTML = viewWallets();
+  else if(tab === 'spend') v.innerHTML = viewSpend();
   else if(tab === 'debts') v.innerHTML = viewDebts();
   else if(tab === 'savings') v.innerHTML = viewSavings();
   else v.innerHTML = viewZakat();
@@ -876,6 +880,148 @@ function saveWallet(){
   save();
 }
 
+/* ---------- spending + period report ---------- */
+function r2(x){ return Math.round(x * 100) / 100; }
+
+function dimOf(y, m){ return new Date(y, m + 1, 0).getDate(); }
+
+function dateISO(d){
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function spendDays(){
+  var s = bk().settings.spendDays;
+  var a = Array.isArray(s) ? s.map(function(x){ return Math.round(n(x)); }).filter(function(x){ return x >= 1 && x <= 31; }) : [];
+  a = a.slice(0, 2);
+  if(a.length < 2) a = [5, 20];
+  return a;
+}
+
+function periodStart(){
+  var days = spendDays();
+  var now = new Date();
+  var y = now.getFullYear(), m = now.getMonth();
+  var today = new Date(y, m, now.getDate()).getTime();
+  function mk(yy, mm, d){ return new Date(yy, mm, Math.min(d, dimOf(yy, mm))); }
+  var cur = days.map(function(d){ return mk(y, m, d); }).filter(function(dt){ return dt.getTime() <= today; });
+  if(cur.length){ cur.sort(function(a, b){ return b - a; }); return cur[0]; }
+  var pm = new Date(y, m - 1, 1);
+  var prev = days.map(function(d){ return mk(pm.getFullYear(), pm.getMonth(), d); });
+  prev.sort(function(a, b){ return b - a; });
+  return prev[0];
+}
+
+/* opening = balance now minus every movement inside the period, so
+   opening + adds - spends + transfers always equals the current balance */
+function periodReport(){
+  var b = bk();
+  var start = periodStart();
+  var ms = start.getTime();
+  var rows = b.wallets.map(function(w){
+    var opening = n(w.balance), spent = 0, added = 0, other = 0;
+    (w.tx || []).forEach(function(x){
+      var t = new Date(x.ts).getTime();
+      if(isNaN(t) || t < ms) return;
+      var amt = n(x.amount);
+      if(x.kind === 'transfer'){ other += (x.dir < 0 ? -amt : amt); return; }
+      if(x.dir < 0){ spent += amt; opening += amt; }
+      else { added += amt; opening -= amt; }
+    });
+    return { w:w, opening:r2(opening), spent:r2(spent), added:r2(added), other:r2(other), cur:r2(n(w.balance)) };
+  });
+  var tot = { opening:0, spent:0, added:0, other:0, cur:0 };
+  rows.forEach(function(r){
+    tot.opening += r.opening; tot.spent += r.spent; tot.added += r.added; tot.other += r.other; tot.cur += r.cur;
+  });
+  ['opening','spent','added','other','cur'].forEach(function(k){ tot[k] = r2(tot[k]); });
+  return { start:start, rows:rows, tot:tot };
+}
+
+function viewSpend(){
+  var b = bk();
+  var days = spendDays();
+  var rep = periodReport();
+  var sel = spendSel || (b.wallets[0] ? b.wallets[0].id : '');
+
+  var walletOpts = b.wallets.map(function(w){
+    return '<option value="' + w.id + '"' + (w.id === sel ? ' selected' : '') + '>' +
+      esc(w.name) + ' · ' + plain(w.balance) + '</option>';
+  }).join('');
+
+  var formCard = b.wallets.length
+    ? '<section class="card form">' +
+        '<div class="sec-title">سجل صرف</div>' +
+        '<label>المحفظة<select id="sp_wallet" onchange="spendSel=this.value">' + walletOpts + '</select></label>' +
+        '<label>المبلغ (' + sym() + ')<input id="sp_amount" type="number" step="any" inputmode="decimal" placeholder="0"></label>' +
+        '<label>ملاحظة (اختياري)<input id="sp_note" placeholder="مثال: سوبر ماركت"></label>' +
+        '<div class="row"><button class="btn primary" onclick="saveSpend()">' + ic('check') + 'اسجل الصرف</button></div>' +
+        '<div class="hint last">المبلغ بيتخصم من رصيد المحفظة وبيتسجل في سجلها.</div>' +
+      '</section>'
+    : '<section class="card"><div class="sec-title">سجل صرف</div>' +
+        '<div class="row"><button class="btn primary" onclick="goTab(\'wallets\')">' + ic('plus') + 'أضف محفظة</button></div>' +
+      '</section>';
+
+  var calc = ['بداية ' + fmtNum(rep.tot.opening)];
+  if(rep.tot.added) calc.push('+ إضافات ' + fmtNum(rep.tot.added));
+  if(rep.tot.other > 0) calc.push('+ تحويلات ' + fmtNum(rep.tot.other));
+  if(rep.tot.other < 0) calc.push('− تحويلات ' + fmtNum(Math.abs(rep.tot.other)));
+  calc.push('− صرف ' + fmtNum(rep.tot.spent));
+  calc.push('= ' + fmtNum(rep.tot.cur));
+
+  var rowsHtml = rep.rows.map(function(r){
+    return '<div class="item">' +
+      '<div class="imain"><b>' + esc(r.w.name) + '</b>' +
+        '<span class="muted small">بداية ' + plain(r.opening) + ' · اتصرف ' + plain(r.spent) + '</span></div>' +
+      '<div class="iright"><span class="bal' + (r.cur < 0 ? ' red' : '') + '">' + money(r.cur) + '</span></div>' +
+    '</div>';
+  }).join('');
+
+  var reportCard =
+    '<section class="card">' +
+      '<div class="sec-title">تقرير الفترة <span class="tot">' + plain(rep.tot.cur) + '</span></div>' +
+      '<div class="row" style="margin:0 0 8px">' +
+        '<label style="flex:1;margin:0">يوم<input id="sp_d1" type="number" min="1" max="31" inputmode="numeric" value="' + days[0] + '"></label>' +
+        '<label style="flex:1;margin:0">يوم<input id="sp_d2" type="number" min="1" max="31" inputmode="numeric" value="' + days[1] + '"></label>' +
+      '</div>' +
+      '<div class="row" style="margin:0 0 12px"><button class="btn ghost" onclick="saveSpendDays()">حفظ الأيام</button></div>' +
+      '<div class="muted small" style="margin:0 0 4px">من ' + dateLabel(dateISO(rep.start)) + ' لحد النهاردة</div>' +
+      '<div class="zline"><span>الرصيد في بداية الفترة</span><b dir="ltr">' + fmtNum(rep.tot.opening) + ' ' + sym() + '</b></div>' +
+      '<div class="zline"><span>اتصرف في الفترة</span><b class="neg" dir="ltr">- ' + fmtNum(rep.tot.spent) + ' ' + sym() + '</b></div>' +
+      (rep.tot.added ? '<div class="zline"><span>إضافات في الفترة</span><b class="pos" dir="ltr">+ ' + fmtNum(rep.tot.added) + ' ' + sym() + '</b></div>' : '') +
+      (rep.tot.other ? '<div class="zline"><span>تحويلات بين المحافظ</span><b dir="ltr">' + (rep.tot.other < 0 ? '- ' : '+ ') + fmtNum(Math.abs(rep.tot.other)) + ' ' + sym() + '</b></div>' : '') +
+      '<div class="zline"><span>إجمالي اللي معايا دلوقتي</span><b dir="ltr">' + fmtNum(rep.tot.cur) + ' ' + sym() + '</b></div>' +
+      '<div class="hint">الحساب: ' + calc.join(' ') + ' ' + sym() + '</div>' +
+      (rowsHtml ? '<div class="sec-title" style="margin:14px 0 0">لكل محفظة</div>' + rowsHtml : '') +
+    '</section>';
+
+  return warnBar() + formCard + reportCard;
+}
+
+function saveSpend(){
+  var b = bk();
+  if(!b.wallets.length){ alert('أضف محفظة الأول'); return; }
+  var wid = $('sp_wallet') ? $('sp_wallet').value : '';
+  var w = getById(b.wallets, wid);
+  if(!w){ alert('اختار المحفظة'); return; }
+  var amt = r2(n($('sp_amount') ? $('sp_amount').value : ''));
+  if(!(amt > 0)){ alert('اكتب المبلغ'); return; }
+  var note = $('sp_note') ? $('sp_note').value.trim() : '';
+  w.balance = r2(n(w.balance) - amt);
+  if(!Array.isArray(w.tx)) w.tx = [];
+  w.tx.unshift({ id:uid(), ts:nowISO(), kind:'spend', dir:-1, amount:amt, note:note });
+  spendSel = w.id;
+  save();
+  toast('اتسجل صرف ' + plain(amt) + ' من ' + w.name);
+}
+
+function saveSpendDays(){
+  var a = Math.round(n($('sp_d1') ? $('sp_d1').value : ''));
+  var c = Math.round(n($('sp_d2') ? $('sp_d2').value : ''));
+  if(!(a >= 1 && a <= 31) || !(c >= 1 && c <= 31)){ alert('اكتب يوم بين 1 و31 في الخانتين'); return; }
+  bk().settings.spendDays = [a, c];
+  save();
+  toast('اتحفظت أيام التقرير · يوم ' + a + ' ويوم ' + c);
+}
 /* transfer kept in the data model only; the control is hidden for now */
 function doTransfer(){
   var fromId = $('t_from') ? $('t_from').value : null;
@@ -902,7 +1048,7 @@ function openHistory(wid){
   var rows = (w.tx && w.tx.length) ? w.tx.map(function(x){
     var label = x.kind === 'transfer'
       ? (x.dir < 0 ? 'تحويل إلى ' + (x.counter || 'محفظة') : 'تحويل من ' + (x.counter || 'محفظة'))
-      : (x.kind === 'open' ? 'رصيد افتتاحي' : 'تعديل رصيد يدوي');
+      : (x.kind === 'open' ? 'رصيد افتتاحي' : (x.kind === 'spend' ? 'صرف' : 'تعديل رصيد يدوي'));
     var sign = x.dir < 0 ? '-' : '+';
     return '<div class="hrow">' +
       '<div class="hmain"><b>' + esc(label) + '</b>' +
