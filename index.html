@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0f1b2d">
 <meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My Cash">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>My Cash</title>
 <style>
 :root{
@@ -188,6 +194,7 @@ var KEY = 'mycash.v2';
 var storageOK = true;
 var tab = 'home';
 var edit = { wallet:null, debt:null, circle:null, gold:null, saving:null, rec:null, inc:null };
+
 var CURRENCIES = {
   EGP:{ sym:'ج.م', name:'جنيه مصري' },
   SAR:{ sym:'ر.س', name:'ريال سعودي' },
@@ -198,6 +205,7 @@ var CURRENCIES = {
   QAR:{ sym:'ر.ق', name:'ريال قطري' }
 };
 
+/* state must be built after CURRENCIES: migrate() reads it */
 var state = load();
 
 var TYPES = {
@@ -273,6 +281,11 @@ function blank(){
   return b;
 }
 
+function curDef(c){
+  if(typeof CURRENCIES === 'undefined' || !CURRENCIES) return null;
+  return CURRENCIES[c] || null;
+}
+
 function fixBook(bk){
   var t = blankBook(bk && bk.cur ? bk.cur : 'EGP');
   var out = Object.assign({}, t, bk || {});
@@ -296,12 +309,12 @@ function migrate(d){
     var codes = Object.keys(d.books);
     if(!codes.length){ return b; }
     var books = {};
-    codes.forEach(function(c){ if(CURRENCIES[c]) books[c] = fixBook(Object.assign({ cur:c }, d.books[c])); });
+    codes.forEach(function(c){ if(curDef(c)) books[c] = fixBook(Object.assign({ cur:c }, d.books[c])); });
     if(!Object.keys(books).length) return b;
     b.books = books;
     b.active = books[d.active] ? d.active : Object.keys(books)[0];
     if(d.rates && typeof d.rates === 'object'){
-      Object.keys(d.rates).forEach(function(k){ var v = nn(d.rates[k]); if(CURRENCIES[k] && v != null) b.rates[k] = v; });
+      Object.keys(d.rates).forEach(function(k){ var v = nn(d.rates[k]); if(curDef(k) && v != null) b.rates[k] = v; });
     }
     if(d.lock && typeof d.lock === 'object'){
       b.lock = { hash:d.lock.hash || null, salt:d.lock.salt || null, enabled:!!d.lock.enabled };
@@ -733,7 +746,7 @@ function viewHome(){
       '<span class="dot" style="background:' + typeColor(w.type) + '"></span>' +
       '<span class="wname">' + esc(w.name) + '</span>' +
       '<span class="wbal">' + money(w.balance) + '</span></div>';
-  }).join('') || '<div class="muted small pad">مفيش محافظ لسه. ضيف أول واحدة من تبويب محافظي.</div>';
+  }).join('') || '';
 
   var due = dueItems().filter(function(x){ var k = daysUntil(x.date); return k != null && k <= 7; }).slice(0,6);
   var dueHtml = due.length ? ('<section class="card"><div class="sec-title">مستحق خلال أسبوع</div>' +
@@ -785,9 +798,6 @@ function viewHome(){
 
 function startCard(){
   return '<section class="card empty">' +
-    '<div class="empty-ic">' + ic('wallet') + '</div>' +
-    '<h2>لسه مفيش حاجة متسجلة</h2>' +
-    '<p class="muted">ابدأ بأول محفظة (فودافون كاش، إنستاباي، كاش…) وأنا أحسبلك الإجمالي لوحدي.</p>' +
     '<button class="btn primary wide" onclick="goTab(\'wallets\')">' + ic('plus') + 'أضف محفظة</button>' +
   '</section>';
 }
@@ -811,7 +821,7 @@ function walletRow(w){
 function viewWallets(){
   var t = totals(), b = bk();
   var list = b.wallets.length ? b.wallets.map(walletRow).join('')
-    : '<div class="muted small pad">مفيش محافظ. ضيف من الفورم تحت.</div>';
+    : '';
   var e = edit.wallet ? getById(b.wallets, edit.wallet) : null;
 
   return warnBar() +
@@ -986,10 +996,10 @@ function viewDebts(){
 
   return warnBar() +
     '<section class="card"><div class="sec-title">ليا عند الناس <span class="tot pos">' + plain(t.lent) + '</span></div>' +
-      (mine.length ? mine.map(function(x){ return debtRow(x,'debt'); }).join('') : '<div class="muted small pad">مفيش حد مدينلك.</div>') +
+      (mine.length ? mine.map(function(x){ return debtRow(x,'debt'); }).join('') : '') +
     '</section>' +
     '<section class="card"><div class="sec-title">عليا <span class="tot neg">' + plain(t.borrowed) + '</span></div>' +
-      (onme.length ? onme.map(function(x){ return debtRow(x,'debt'); }).join('') : '<div class="muted small pad">مفيش عليك حاجة مسجلة.</div>') +
+      (onme.length ? onme.map(function(x){ return debtRow(x,'debt'); }).join('') : '') +
     '</section>' +
     '<section class="card form" id="dform">' +
       '<div class="sec-title">' + (ed ? 'تعديل دين' : 'دين جديد') + '</div>' +
@@ -1007,7 +1017,7 @@ function viewDebts(){
       '</div>' +
     '</section>' +
     '<section class="card"><div class="sec-title">الجمعيات <span class="tot">' + plain(t.circlesOut) + '</span></div>' +
-      (b.circles.length ? b.circles.map(function(x){ return debtRow(x,'circle'); }).join('') : '<div class="muted small pad">مفيش جمعيات مسجلة.</div>') +
+      (b.circles.length ? b.circles.map(function(x){ return debtRow(x,'circle'); }).join('') : '') +
     '</section>' +
     '<details class="card form" ' + (ec ? 'open' : '') + ' id="cform">' +
       '<summary>' + ic('plus') + (ec ? 'تعديل جمعية' : 'إضافة جمعية') + '</summary>' +
@@ -1025,7 +1035,7 @@ function viewDebts(){
       '</div>' +
     '</details>' +
     '<section class="card"><div class="sec-title">فواتير وأقساط <span class="tot neg">' + plain(r.monthlyOut) + '</span></div>' +
-      (b.recurring.length ? b.recurring.map(recRow).join('') : '<div class="muted small pad">مفيش فواتير أو أقساط مسجلة.</div>') +
+      (b.recurring.length ? b.recurring.map(recRow).join('') : '') +
       (r.instLeft > 0 ? '<div class="hint last">إجمالي متبقي على الأقساط ' + plain(r.instLeft) + '</div>' : '') +
     '</section>' +
     '<details class="card form" ' + (er ? 'open' : '') + ' id="rform">' +
@@ -1231,8 +1241,7 @@ function viewSavings(){
   var t = totals(), b = bk(), inc = incomeTotals();
   var price = nn(b.settings.goldPrice24);
 
-  var incomeList = b.income.length ? b.income.map(incomeRow).join('')
-    : '<div class="muted small pad">مفيش دخل مسجل.</div>';
+  var incomeList = b.income.length ? b.income.map(incomeRow).join('') : '';
 
   var goldRows = b.gold.length ? b.gold.map(function(g){
     var karat = n(g.karat) || 24;
@@ -1244,7 +1253,7 @@ function viewSavings(){
         '<span class="acts"><button class="icobtn" onclick="editGold(\'' + g.id + '\')" aria-label="تعديل">' + ic('pencil') + '</button>' +
         '<button class="icobtn" onclick="delGold(\'' + g.id + '\')" aria-label="مسح">' + ic('trash') + '</button></span></div>' +
     '</div>';
-  }).join('') : '<div class="muted small pad">مفيش دهب مسجل.</div>';
+  }).join('') : '';
 
   var savRows = b.savings.length ? b.savings.map(function(s){
     return '<div class="item">' +
@@ -1253,7 +1262,7 @@ function viewSavings(){
         '<span class="acts"><button class="icobtn" onclick="editSaving(\'' + s.id + '\')" aria-label="تعديل">' + ic('pencil') + '</button>' +
         '<button class="icobtn" onclick="delSaving(\'' + s.id + '\')" aria-label="مسح">' + ic('trash') + '</button></span></div>' +
     '</div>';
-  }).join('') : '<div class="muted small pad">مفيش فلوس محوشة مسجلة.</div>';
+  }).join('') : '';
 
   var ei = edit.inc ? getById(b.income, edit.inc) : null;
   var eg = edit.gold ? getById(b.gold, edit.gold) : null;
@@ -1723,6 +1732,12 @@ function doReset(){
     setTimeout(function(){ try{ $('lockpin').focus(); }catch(e){} }, 150);
   }
 })();
+</script>
+<script>
+/* PWA: register the app-shell service worker (https only, silent on failure) */
+if('serviceWorker' in navigator && location.protocol==='https:'){
+  window.addEventListener('load',function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
+}
 </script>
 </body>
 </html>
