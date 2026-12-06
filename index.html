@@ -188,8 +188,6 @@ var KEY = 'mycash.v2';
 var storageOK = true;
 var tab = 'home';
 var edit = { wallet:null, debt:null, circle:null, gold:null, saving:null, rec:null, inc:null };
-var state = load();
-
 var CURRENCIES = {
   EGP:{ sym:'ج.م', name:'جنيه مصري' },
   SAR:{ sym:'ر.س', name:'ريال سعودي' },
@@ -199,6 +197,8 @@ var CURRENCIES = {
   KWD:{ sym:'د.ك', name:'دينار كويتي' },
   QAR:{ sym:'ر.ق', name:'ريال قطري' }
 };
+
+var state = load();
 
 var TYPES = {
   vodafone:{ label:'فودافون كاش', color:'#e60000' },
