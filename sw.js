@@ -1,5 +1,5 @@
 /* My Cash service worker - app shell cache. Bump CACHE when the shell changes. */
-var CACHE = 'mycash-v1';
+var CACHE = 'mycash-v2-spending';
 var SCOPE = self.registration.scope;
 var SHELL = ['index.html','manifest.json','icon-192.png','icon-512.png','icon-512-maskable.png','apple-touch-icon.png']
   .map(function(p){ return new URL(p, SCOPE).href; });
@@ -15,7 +15,7 @@ self.addEventListener('install', function(e){
 self.addEventListener('activate', function(e){
   e.waitUntil(
     caches.keys().then(function(keys){
-      return Promise.all(keys.filter(function(k){ return k !== CACHE; }).map(function(k){ return caches.delete(k); }));
+      return Promise.all(keys.filter(function(k){ return k.indexOf('mycash-') === 0 && k !== CACHE; }).map(function(k){ return caches.delete(k); }));
     }).then(function(){ return self.clients.claim(); })
   );
 });
@@ -28,6 +28,7 @@ self.addEventListener('fetch', function(e){
   if (req.mode === 'navigate') {
     e.respondWith(
       fetch(req).then(function(res){
+        if(!res.ok) throw new Error('offline fallback');
         var copy = res.clone();
         caches.open(CACHE).then(function(c){ c.put(HOME, copy); });
         return res;
